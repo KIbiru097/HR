@@ -67,7 +67,7 @@ Installed UI & visualization dependencies in `frontend/package.json`: `lucide-re
 - **React Bits (`frontend/components/reactbits/`):** `ShapeGrid` interactive Canvas 2D square grid backdrop behind `AuthScreen`.
 
 ### Domain Screens (`frontend/components/portal/` & `frontend/components/recruitment/`)
-- **`AuthScreen.tsx`:** Split enterprise sign-in & applicant registration view.
+- **`AuthScreen.tsx` & `GuestApplicationModal.tsx`:** Split enterprise sign-in / registration view paired with a live, searchable public careers board and a 3-step guest application wizard with CV drag-and-drop.
 - **`ApplicantDashboard.tsx`:** Applicant self-service portal.
 - **`HrDashboardApp.tsx`:** Main HR/Admin container coordinating `Overview`, `ApplicationsWorkspace`, `CandidateTable`, `CandidateEvaluationView`, `RankingWorkspace`, `VacancyWorkspace`, `ReportsWorkspace`, `AdminWorkspace`, and `CandidateDrawer`.
 
@@ -75,10 +75,11 @@ Installed UI & visualization dependencies in `frontend/package.json`: `lucide-re
 
 ## 4. Screen-by-Screen UX Breakdown
 
-### A. Authentication (`components/portal/AuthScreen.tsx`)
-- **Layout:** Responsive 12-column split grid with `ShapeGrid` on the left branded panel.
-- **Left Column:** Brand header, value-proposition cards (`Requirement Matrix`, `Human-Led Decisions`), and a live **Open Positions** preview fetched from `GET /api/vacancies`.
-- **Right Column:** Segmented **Sign in / Register** card with full-name, email, and password (min 12 chars on registration) validation, inline error alerts, and theme toggle.
+### A. Public Careers Portal & Authentication (`components/portal/AuthScreen.tsx`, `GuestApplicationModal.tsx`)
+- **Layout:** Responsive 12-column split grid with `ShapeGrid` and subtle ambient lighting on the left branded careers panel.
+- **Left Column:** Brand header, SWI-Prolog badge, value-proposition cards (`Requirement Matrix`, `Human-Led Decisions`), and a live searchable **Public Careers Board** listing active vacancies from `GET /api/vacancies` with department tags, education/experience metadata, top skill pills, and per-role **Apply** CTAs.
+- **Right Column:** Segmented **Sign in / Register** card, quick **Apply as Guest** card, theme toggle, and full mobile Open Positions list on smaller viewports.
+- **3-Step Guest Application Wizard (`GuestApplicationModal.tsx`):** Guided stepper (`1. Candidate Info` → `2. Qualifications` → `3. CV & Submit`) using `Select`/`Textarea` controls, drag-and-drop PDF/DOCX CV dropzone, FastAPI `422` validation formatting, and confirmation receipt with a copyable `PW-...` reference code.
 
 ### B. Applicant Portal (`components/portal/ApplicantDashboard.tsx`)
 - **Navigation:** Sticky header with 3 tabs (`Open Roles`, `My Applications`, `My Profile`), theme toggle, `PasswordDialog`, and sign-out.
@@ -93,7 +94,7 @@ Installed UI & visualization dependencies in `frontend/package.json`: `lucide-re
 - **Applications (`ApplicationsWorkspace.tsx`):** Stage/vacancy/search filters, inline stage `<Select>`, **Evaluate** shortcut, **History** (`ApplicationHistoryDialog` with interviews, decisions, and recruiter notes), **Interview** (`ScheduleInterviewDialog`), **Offer**, **Hire**, and **Decline** (`DecisionDialog`).
 - **Candidates & Evaluation (`CandidateTable.tsx`, `CandidateDrawer.tsx`, `CandidateEvaluationView.tsx`):**
   - Search, education/skill/status filters, **Anonymize** toggle (masks candidate identities across table, drawer, evaluation view, rankings, feed, and application dialogs), and multi-candidate **Compare (2–10)** selection.
-  - `CandidateEvaluationView.tsx` embeds `MatchScore` (`AnimatedCircularProgressBar` + mandatory status + `explanation`), `EvaluationExplanation` (4 criterion cards + satisfied/unverified/missing badges), `RequirementMatrix` (evidence matrix + expandable Prolog `rule_trace` and per-requirement `rule` table), and live verification checkboxes.
+  - `CandidateEvaluationView.tsx` embeds `MatchScore` (`AnimatedCircularProgressBar` + mandatory status + `explanation`), `EvaluationExplanation` (4 criterion cards + satisfied/unverified/missing badges), `RequirementMatrix` (evidence matrix + expandable Prolog `rule_trace` and per-requirement `rule` table), and live verification controls for skills, certifications, education, experience, projects, and downloadable documents (also accessible in `CandidateDrawer.tsx`).
 - **Rankings (`RankingWorkspace.tsx`):** Sortable Prolog ranking table (`GET /api/vacancies/{id}/ranking`), CSV/PDF export, and side-by-side comparison cards.
 - **Vacancies (`VacancyWorkspace.tsx`):** 6-section create/edit drawer with O\*NET 31.1 occupation skill chips, `verified_only` checkbox, and 4 weights totaling 100%, plus role details drawer.
 - **Reports (`ReportsWorkspace.tsx`) & Administration (`AdminWorkspace.tsx`):** Recharts analytics (vacancy performance, score distribution, education distribution, qualification gaps), vacancy/applicant CSV & PDF exports, staff provisioning/activation, vacancy lifecycle controls, applicant archiving, and audit log filtering.

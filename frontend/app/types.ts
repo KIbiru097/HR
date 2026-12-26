@@ -16,6 +16,11 @@ export type Vacancy = {
   status: string;
   required_education: string | null;
   minimum_experience: number;
+  description?: string | null;
+  department?: string | null;
+  employment_type?: string;
+  education_field?: string | null;
+  requirements?: VacancyRequirement[];
 };
 
 export type VacancyRequirement = {

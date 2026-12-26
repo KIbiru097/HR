@@ -25,15 +25,15 @@ export function MatchScore({
       : "#16a34a";
 
   return (
-    <div className="flex flex-col gap-5 rounded-xl border border-border bg-muted/30 p-5 sm:flex-row sm:items-center">
-      <div className="flex shrink-0 flex-col items-center">
+    <div className="flex flex-col gap-5 rounded-2xl border border-border bg-gradient-to-br from-card via-card to-muted/40 p-5 shadow-2xs sm:flex-row sm:items-center">
+      <div className="flex shrink-0 flex-col items-center rounded-xl border border-border/80 bg-background/70 px-5 py-4">
         <AnimatedCircularProgressBar
           value={score}
           gaugePrimaryColor={gaugeColor}
           gaugeSecondaryColor="var(--border)"
           className="size-28 text-xl"
         />
-        <span className="mt-2 text-xs font-medium text-muted-foreground">Overall Match Score</span>
+        <span className="mt-2 text-xs font-semibold tracking-wide text-muted-foreground">Overall Match Score</span>
       </div>
 
       <div className="flex-1 space-y-3">
