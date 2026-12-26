@@ -268,3 +268,31 @@ class ProfileUpdate(BaseModel):
     @classmethod
     def clean_full_name(cls, v):
         return _strip_text(v)
+
+
+class GuestApplicationInput(BaseModel):
+    vacancy_id: int
+    full_name: str = Field(min_length=2, max_length=160)
+    email: EmailStr
+    phone: str | None = Field(default=None, max_length=40)
+    location: str | None = Field(default=None, max_length=160)
+    summary: str | None = Field(default=None, max_length=5000)
+    education_level: Education = "unknown"
+    field_of_study: str | None = Field(default=None, max_length=160)
+    experience_years: float = Field(default=0, ge=0, le=80)
+    cover_note: str | None = Field(default=None, max_length=5000)
+    skills: list[str] = Field(default_factory=list, max_length=50)
+    certifications: list[str] = Field(default_factory=list, max_length=30)
+    educations: list[EducationInput] = Field(default_factory=list, max_length=20)
+    experiences: list[ExperienceInput] = Field(default_factory=list, max_length=30)
+    projects: list[ProjectInput] = Field(default_factory=list, max_length=20)
+
+    @field_validator("phone", "location", "summary", "field_of_study", "cover_note", mode="before")
+    @classmethod
+    def clean_guest_optional_fields(cls, v):
+        return _blank_to_none(v)
+
+    @field_validator("full_name", mode="before")
+    @classmethod
+    def clean_guest_full_name(cls, v):
+        return _strip_text(v)

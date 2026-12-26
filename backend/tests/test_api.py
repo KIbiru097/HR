@@ -540,3 +540,107 @@ def test_resolve_jwt_secret_requires_secure_secret_in_production(monkeypatch):
     valid = "a-secure-random-production-secret-32-chars-min"
     monkeypatch.setenv("JWT_SECRET", valid)
     assert resolve_jwt_secret() == valid.encode()
+
+
+def test_guest_application_cv_upload_duplicates_and_hr_access(client, tmp_path, monkeypatch):
+    monkeypatch.setattr("app.workflow.UPLOAD_DIR", tmp_path / "uploads")
+
+    vacancy = client.post("/api/vacancies", json={
+        "title": "Public Portal Engineer", "status": "active", "required_education": "bachelor",
+        "education_field": "Computer Science", "minimum_experience": 2,
+        "requirements": [{"category": "skill", "value": "Python", "mandatory": True}],
+    }).json()
+
+    guest_payload = json.dumps({
+        "vacancy_id": vacancy["id"],
+        "full_name": "Guest Candidate",
+        "email": "guest@example.com",
+        "phone": "+1 555 0199",
+        "location": "Remote",
+        "education_level": "bachelor",
+        "field_of_study": "Computer Science",
+        "experience_years": 3.0,
+        "cover_note": "Applying without an account.",
+        "skills": ["Python", "FastAPI"],
+        "certifications": ["AWS Cloud Practitioner"],
+        "educations": [{"institution": "State University", "qualification": "B.Sc. Computer Science", "field_of_study": "Computer Science"}],
+        "experiences": [{"employer": "Acme", "job_title": "Software Developer", "relevant": True}],
+        "projects": [{"title": "Open Source Tool", "technologies": "Python"}],
+    })
+
+    with TestClient(app) as anon:
+        bad_file = anon.post(
+            "/api/public/applications",
+            data={"payload": guest_payload},
+            files={"cv": ("resume.txt", b"plain text", "text/plain")},
+        )
+        assert bad_file.status_code == 415
+
+        bad_pdf = anon.post(
+            "/api/public/applications",
+            data={"payload": guest_payload},
+            files={"cv": ("resume.pdf", b"not-a-pdf", "application/pdf")},
+        )
+        assert bad_pdf.status_code == 415
+
+        submitted = anon.post(
+            "/api/public/applications",
+            data={"payload": guest_payload},
+            files={"cv": ("resume.pdf", b"%PDF-1.4\n%guest cv\n", "application/pdf")},
+        )
+        assert submitted.status_code == 201, submitted.text
+        body = submitted.json()
+        assert body["reference_code"].startswith(f"PW-{vacancy['id']}-")
+        assert body["status"] == "submitted"
+        assert body["document"]["filename"] == "resume.pdf"
+
+        duplicate = anon.post(
+            "/api/public/applications",
+            data={"payload": guest_payload},
+            files={"cv": ("resume.docx", b"PK\x03\x04docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
+        )
+        assert duplicate.status_code == 409
+
+        assert anon.get(f"/api/applicants/{body['applicant_id']}/documents").status_code == 401
+        assert anon.get(f"/api/documents/{body['document']['id']}/download").status_code == 401
+        assert anon.patch(f"/api/applicants/{body['applicant_id']}/verify", params={"verified": True}).status_code == 401
+        assert anon.get("/api/applications").status_code == 401
+
+    details = client.get(f"/api/applicants/{body['applicant_id']}/details").json()
+    assert details["profile_verified"] is False
+    assert all(item["verified"] is False for item in details["skills"])
+    assert all(item["verified"] is False for item in details["certifications"])
+    assert all(item["verified"] is False for item in details["education"])
+    assert all(item["verified"] is False for item in details["experience"])
+    assert all(item["verified"] is False for item in details["projects"])
+
+    docs = client.get(f"/api/applicants/{body['applicant_id']}/documents")
+    assert docs.status_code == 200
+    assert len(docs.json()) == 1
+    dl = client.get(f"/api/documents/{body['document']['id']}/download")
+    assert dl.status_code == 200
+    assert dl.content.startswith(b"%PDF-1.4")
+
+    apps = client.get("/api/applications").json()
+    assert any(a["id"] == body["application_id"] and a["applicant_name"] == "Guest Candidate" for a in apps)
+
+    assert client.patch(f"/api/applicants/{body['applicant_id']}/verify", params={"verified": True}).status_code == 200
+    assert client.patch(f"/api/applications/{body['application_id']}/status", json={"status": "under_review"}).status_code == 200
+
+
+def test_guest_submission_cannot_overwrite_registered_applicant(client, tmp_path, monkeypatch):
+    monkeypatch.setattr("app.workflow.UPLOAD_DIR", tmp_path / "uploads")
+    client.post("/api/auth/register", json={
+        "full_name": "Registered User", "email": "registered@example.com", "password": "Strong-Password-123!",
+    })
+    vacancy = client.post("/api/vacancies", json={"title": "Backend Role", "status": "active"}).json()
+    payload = json.dumps({
+        "vacancy_id": vacancy["id"], "full_name": "Imposter", "email": "registered@example.com",
+    })
+    with TestClient(app) as anon:
+        res = anon.post(
+            "/api/public/applications",
+            data={"payload": payload},
+            files={"cv": ("cv.docx", b"PK\x03\x04docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
+        )
+        assert res.status_code == 409

@@ -8,12 +8,17 @@
 
 ## Verification Scope: Runtime vs. Static Inspection
 
-### Runtime Verification Executed in Current Session
-- **`python3 -m compileall -q backend/app backend/tests backend/scripts`**: Exited with code `0` (all Python modules and new regression tests compile cleanly).
-- **`pytest`, `swipl` PlUnit, `tsc --noEmit`, `next build`, and `docker compose build`**: **Not executed in this environment** because `pytest` and `swipl` are not installed on the host `PATH`, `frontend/node_modules` only contains `.bin` and `@emnapi` (dependencies live in the Docker image), and the Docker daemon (`/var/run/docker.sock`) is not accessible from this shell. Run these in your Docker environment to verify the newly added tests and Prolog changes at runtime.
-
-### Prior Runtime Verification (Baseline Before `fix/prolog-facts-and-gaps`)
-- Prior baseline run in Docker passed `22/22` `pytest` tests, `14/14` PlUnit tests, and `tsc --noEmit` / `next build`. New regression tests added on `fix/prolog-facts-and-gaps` (`degree_name_mapping_in_prolog`, `asserted_facts_cleaned_up_after_evaluation_and_error`, `rank_candidates_orders_by_score_and_cleans_up`, `test_applicant_payload_passes_raw_qualifications_experiences_and_projects`, `test_resolve_jwt_secret_requires_secure_secret_in_production`) await execution in Docker.
+### Runtime Verification Executed (Docker)
+All runtime builds and test suites ran in the project's Docker images (`hr-api:latest`, `hr-frontend:latest`) on branch `feat/guest-application` after the latest edits:
+- **`pytest -v` (`backend/tests/test_api.py`)**: **26 passed, 1 Starlette deprecation warning**, including:
+  - `test_prolog_plunit_suite` (executes real `swipl` PlUnit suite via subprocess)
+  - All 7 parameterized cases from [docs/synthetic_benchmark.json](file:///home/kbdebain/Desktop/HR/docs/synthetic_benchmark.json)
+  - `test_applicant_payload_passes_raw_qualifications_experiences_and_projects`
+  - `test_resolve_jwt_secret_requires_secure_secret_in_production`
+  - `test_guest_application_cv_upload_duplicates_and_hr_access`
+  - `test_guest_submission_cannot_overwrite_registered_applicant`
+- **`swipl -q -s /workspace/prolog/tests/recruitment_tests.pl -g run_tests -t halt`**: **18 / 18 PlUnit tests passed** (`0` failures), including `degree_name_mapping_in_prolog`, `asserted_facts_cleaned_up_after_evaluation_and_error`, `rank_candidates_orders_by_score_and_cleans_up`, and `rank_candidates_equal_score_ties_break_ascending_id_and_queries_records`.
+- **`docker compose build` (`frontend/` `npm run build`)**: Exited with code `0` (TypeScript verification and Next.js production build passed).
 
 ### Static Inspection Only (Not Executed in a Browser Runner)
 - **Browser DOM / Interactive UI E2E tests:** `frontend/package.json` does not include Playwright, Cypress, Jest, or React Testing Library. Therefore, interactive browser DOM rendering of the candidate evaluation view, verification checkboxes, `offer_made` `<select>`, and `RequirementMatrix` trace table was verified by **strict TypeScript compilation, Next.js production build, and backend API runtime tests**, while live mouse/DOM interaction in a browser remains verified by static inspection.
@@ -24,7 +29,9 @@
 
 The repository implements a complete **Prolog-based Intelligent Human Resource Recruitment System** built with **Next.js 16**, **FastAPI**, **PostgreSQL 17 / SQLAlchemy 2.0 / Alembic**, and **SWI-Prolog** ([prolog/engine.pl](file:///home/kbdebain/Desktop/HR/prolog/engine.pl)).
 
-- **Prolog is genuinely the primary reasoning engine:** Requirement matching, criterion scoring, weight normalization, mandatory status derivation, structured rule-trace emission, and explanation generation all execute inside [prolog/engine.pl](file:///home/kbdebain/Desktop/HR/prolog/engine.pl). Python ([services.py](file:///home/kbdebain/Desktop/HR/backend/app/services.py)) serializes PostgreSQL records (merging relevant experience date intervals and mapping qualification labels) and invokes `swipl`.
+- **Prolog is genuinely the primary reasoning engine:** Requirement matching, degree-name-to-level mapping (`qualification_level/2`), criterion scoring, weight normalization, mandatory status derivation, structured rule-trace emission, candidate ranking (`rank_candidates/3`), and explanation generation all execute inside [prolog/engine.pl](file:///home/kbdebain/Desktop/HR/prolog/engine.pl). Python ([services.py](file:///home/kbdebain/Desktop/HR/backend/app/services.py)) merges overlapping relevant experience date intervals, serializes raw applicant/vacancy records, and invokes `swipl`.
+- **Public Guest Careers Flow (`feat/guest-application`):** Visitors can browse active vacancies and click **Apply as Guest** ([GuestApplicationModal.tsx](file:///home/kbdebain/Desktop/HR/frontend/components/portal/GuestApplicationModal.tsx)) to submit personal details, education, experience, skills, certifications, projects, and a validated PDF/DOCX CV (`POST /api/public/applications`) without creating an account. All guest records default to unverified (`profile_verified=False`, `verified=False`), and CVs remain private behind HR authentication.
+- **HR Projects Verification:** [CandidateDrawer.tsx](file:///home/kbdebain/Desktop/HR/frontend/components/recruitment/CandidateDrawer.tsx) and [CandidateEvaluationView.tsx](file:///home/kbdebain/Desktop/HR/frontend/components/recruitment/CandidateEvaluationView.tsx) render candidate `projects` alongside education, experience, skills, certifications, and downloadable documents for HR verification.
 - **Knowledge vs. Inference Separation:** Vacancy rules, criterion weights, and applicant evidence live in PostgreSQL. HR can create or edit vacancies and verify evidence without editing Prolog code.
 - **Human-in-the-Loop Safeguards:** Every evaluation sets `human_review_required: true`, separates `mandatory_requirements_status` from `overall_score`, and requires an HR user to submit explicit decisions with a written reason.
 - **Improvements Completed & Verified:**
@@ -50,7 +57,7 @@ The repository implements a complete **Prolog-based Intelligent Human Resource R
 ### End-to-End Evaluation Trace
 1. **Frontend:** HR selects a vacancy and clicks **Evaluate** in [CandidateTable.tsx](file:///home/kbdebain/Desktop/HR/frontend/components/recruitment/CandidateTable.tsx) or [CandidateEvaluationView.tsx](file:///home/kbdebain/Desktop/HR/frontend/components/recruitment/CandidateEvaluationView.tsx) (`POST /api/applicants/{applicant_id}/evaluate/{vacancy_id}`).
 2. **FastAPI:** [evaluate](file:///home/kbdebain/Desktop/HR/backend/app/main.py#L126-L139) enforces `administrator` or `recruiter` role and calls `evaluate_and_store(db, applicant_id, vacancy_id)` ([services.py#L158-L169](file:///home/kbdebain/Desktop/HR/backend/app/services.py#L158-L169)).
-3. **Payload Construction:** `applicant_payload()` ([services.py#L51-L66](file:///home/kbdebain/Desktop/HR/backend/app/services.py#L51-L66)) and `vacancy_payload()` ([services.py#L108-L121](file:///home/kbdebain/Desktop/HR/backend/app/services.py#L108-L121)) normalize optional strings and pass JSON. `qualification_level()` ([services.py#L69-L79](file:///home/kbdebain/Desktop/HR/backend/app/services.py#L69-L79)) maps degree names and `relevant_experience_years()` ([services.py#L82-L105](file:///home/kbdebain/Desktop/HR/backend/app/services.py#L82-L105)) merges overlapping date intervals.
+3. **Payload Construction:** `applicant_payload()` ([services.py#L46-L69](file:///home/kbdebain/Desktop/HR/backend/app/services.py#L46-L69)) and `vacancy_payload()` ([services.py#L101-L114](file:///home/kbdebain/Desktop/HR/backend/app/services.py#L101-L114)) normalize optional strings and pass raw `qualifications`, `experiences`, `projects`, `skills`, and `certifications`. `relevant_experience_years()` ([services.py#L75-L98](file:///home/kbdebain/Desktop/HR/backend/app/services.py#L75-L98)) merges overlapping date intervals; Prolog performs `qualification_level/2` degree-name mapping.
 4. **Prolog Subprocess:** `evaluate_with_prolog()` ([services.py#L124-L139](file:///home/kbdebain/Desktop/HR/backend/app/services.py#L124-L139)) executes `swipl -q -s prolog/engine.pl -g main -t halt` (8s timeout) via `stdin`/`stdout`.
 5. **Persistence & Display:** Stores the JSON result in `evaluations`, advances `"submitted"` / `"under_review"` applications to `"evaluation_completed"` (preserving later stages such as `"offer_made"`), writes an `AuditLog` entry, and renders `MatchScore`, `EvaluationExplanation`, and `RequirementMatrix` from the returned Prolog data.
 
@@ -130,12 +137,12 @@ All 10 required domain concepts are explicitly represented:
 
 ## 7. Functional Testing & Coverage Matrix (Actual Results)
 
-### Pytest Suite (`pytest -v` → **22 passed**)
+### Pytest Suite (`pytest -v` → **26 passed**)
 | Test | Status | Coverage |
 | --- | --- | --- |
 | `test_create_applicant_and_vacancy_rejects_invalid_weights` | **PASSED** | Applicant/vacancy creation, invalid weight sum 422 |
 | `test_evaluation_calls_real_prolog_and_persists_result` | **PASSED** | Real `swipl` evaluation + persistence |
-| `test_prolog_plunit_suite` | **PASSED** | Executes all 14 SWI-Prolog PlUnit tests |
+| `test_prolog_plunit_suite` | **PASSED** | Executes all 18 SWI-Prolog PlUnit tests |
 | `test_applicant_can_register_apply_and_see_application` | **PASSED** | Self-service registration, profile, education/projects/evidence, apply, verify |
 | `test_hr_records_decision_and_access_is_role_protected` | **PASSED** | Decision reasons, recruiter notes, audit logs, RBAC |
 | `test_vacancy_ranking_uses_stable_applicant_id_tie_break` | **PASSED** | Deterministic ascending `applicant_id` tie-breaking |
@@ -149,9 +156,13 @@ All 10 required domain concepts are explicitly represented:
 | `test_mandatory_certifications_vacancy_edit_and_evidence_verification_reeval` | **PASSED** | Mandatory certs, evidence verification + re-eval, vacancy edit + re-eval, `rule_trace`, `explanation` |
 | `test_pdf_and_csv_report_exports_and_role_guards` | **PASSED** | Vacancy & applicant CSV/PDF downloads, CSV injection escaping, `/api/profile*` 403 for staff, recruiter access to `/api/admin/vacancies` |
 | `test_prolog_subprocess_failure_returns_502_or_503` | **PASSED** | Mocked `swipl` missing/timeout (`503`), non-zero exit & invalid JSON (`502`) |
+| `test_applicant_payload_passes_raw_qualifications_experiences_and_projects` | **PASSED** | Raw `qualification`, `experiences`, and `projects` serialized to Prolog |
+| `test_resolve_jwt_secret_requires_secure_secret_in_production` | **PASSED** | Rejects missing/default/short `JWT_SECRET` when `ENVIRONMENT=production` |
+| `test_guest_application_cv_upload_duplicates_and_hr_access` | **PASSED** | Guest application, PDF validation, duplicate `409`, `401` guards, HR CV download & verification |
+| `test_guest_submission_cannot_overwrite_registered_applicant` | **PASSED** | Rejects guest application colliding with registered user email (`409`) |
 
-### SWI-Prolog PlUnit Suite (`swipl ... -g run_tests` → **14 / 14 PASSED**)
-All 14 PlUnit tests in [prolog/tests/recruitment_tests.pl](file:///home/kbdebain/Desktop/HR/prolog/tests/recruitment_tests.pl) passed (`full_match`, `absent_evidence_is_unverified`, `unmet_mandatory_is_separate_from_score`, `no_cert_requirements_normalizes_applicable_weights`, `higher_degree_in_matching_field_satisfies_lower_threshold`, `higher_degree_in_unrelated_field_does_not_match`, `preferred_unverified_requirement_does_not_fail_mandatory_status`, `verified_only_requires_verified_evidence`, `unverified_experience_records_need_review`, `unverified_legacy_education_needs_review`, `empty_education_field_treated_as_unrestricted`, `mandatory_certification_missing_sets_unmet`, `rule_trace_and_explanation_include_weights_and_contributions`, `zero_weight_missing_skill_does_not_report_matched`).
+### SWI-Prolog PlUnit Suite (`swipl ... -g run_tests` → **18 / 18 PASSED**)
+All 18 PlUnit tests in [prolog/tests/recruitment_tests.pl](file:///home/kbdebain/Desktop/HR/prolog/tests/recruitment_tests.pl) passed (`full_match`, `absent_evidence_is_unverified`, `unmet_mandatory_is_separate_from_score`, `no_cert_requirements_normalizes_applicable_weights`, `higher_degree_in_matching_field_satisfies_lower_threshold`, `higher_degree_in_unrelated_field_does_not_match`, `preferred_unverified_requirement_does_not_fail_mandatory_status`, `verified_only_requires_verified_evidence`, `unverified_experience_records_need_review`, `unverified_legacy_education_needs_review`, `empty_education_field_treated_as_unrestricted`, `mandatory_certification_missing_sets_unmet`, `rule_trace_and_explanation_include_weights_and_contributions`, `zero_weight_missing_skill_does_not_report_matched`, `degree_name_mapping_in_prolog`, `asserted_facts_cleaned_up_after_evaluation_and_error`, `rank_candidates_orders_by_score_and_cleans_up`, `rank_candidates_equal_score_ties_break_ascending_id_and_queries_records`).
 
 ### Scenario Coverage Gaps Remaining
 - **Automated headless-browser UI E2E tests**: Not present in the repo (`frontend/package.json` has no browser/DOM test framework).
@@ -183,12 +194,12 @@ All 14 PlUnit tests in [prolog/tests/recruitment_tests.pl](file:///home/kbdebain
 | 12. Admin manage vacancies | Implemented | `update_vacancy` ([workflow.py#L676](file:///home/kbdebain/Desktop/HR/backend/app/workflow.py#L676)), `set_vacancy_status` ([workflow.py#L700](file:///home/kbdebain/Desktop/HR/backend/app/workflow.py#L700)) | Runtime (`pytest`) | None |
 | Problem definition and analysis | Implemented | [09.md](file:///home/kbdebain/Desktop/HR/09.md), [academic_documentation.md](file:///home/kbdebain/Desktop/HR/docs/academic_documentation.md) | Static inspection | None |
 | Knowledge acquisition | Implemented | [onet_31_1_it_skill_suggestions.csv](file:///home/kbdebain/Desktop/HR/data/onet_31_1_it_skill_suggestions.csv), [datasets.md](file:///home/kbdebain/Desktop/HR/docs/datasets.md) | Static inspection | None |
-| Knowledge representation | Implemented | Asserted dynamic KB facts (`kb_applicant/5`, `kb_education/4`, `kb_experience/5`, `kb_skill/3`, `kb_certification/3`, `kb_project/4`, `kb_vacancy/4`, `kb_weight/3`, `kb_requirement/6`) in `engine.pl`, normalized SQL tables | Static inspection + pending Docker PlUnit run | None |
+| Knowledge representation | Implemented | Asserted dynamic KB facts (`kb_applicant/5`, `kb_education/4`, `kb_experience/5`, `kb_skill/3`, `kb_certification/3`, `kb_project/4`, `kb_vacancy/4`, `kb_weight/3`, `kb_requirement/6`) in `engine.pl`, normalized SQL tables | Runtime (`swipl`) | None |
 | Inference mechanism | Implemented | [prolog/engine.pl](file:///home/kbdebain/Desktop/HR/prolog/engine.pl) | Runtime (`swipl`) | None |
 | Explanation facility | Implemented | `explanation/5`, `rule_trace`, `requirement_details`, [RequirementMatrix.tsx](file:///home/kbdebain/Desktop/HR/frontend/components/recruitment/RequirementMatrix.tsx) | Runtime (`pytest` + `swipl`) | Browser click-through not automated |
 | Graphical user interface | Implemented | Modular Next.js app ([frontend/components/](file:///home/kbdebain/Desktop/HR/frontend/components)) | `tsc --noEmit` + `next build` | No headless browser E2E suite |
 | Prolog integration | Implemented | `evaluate_with_prolog` ([services.py#L124](file:///home/kbdebain/Desktop/HR/backend/app/services.py#L124)) | Runtime (`pytest`) | None |
-| Testing and evaluation | Implemented | [test_api.py](file:///home/kbdebain/Desktop/HR/backend/tests/test_api.py) (22/22), [recruitment_tests.pl](file:///home/kbdebain/Desktop/HR/prolog/tests/recruitment_tests.pl) (14/14) | Runtime (`pytest` + `swipl`) | Add browser E2E tests if desired |
+| Testing and evaluation | Implemented | [test_api.py](file:///home/kbdebain/Desktop/HR/backend/tests/test_api.py) (26/26), [recruitment_tests.pl](file:///home/kbdebain/Desktop/HR/prolog/tests/recruitment_tests.pl) (18/18) | Runtime (`pytest` + `swipl`) | Add browser E2E tests if desired |
 | Documentation | Implemented | [README.md](file:///home/kbdebain/Desktop/HR/README.md), [architecture.md](file:///home/kbdebain/Desktop/HR/docs/architecture.md), [academic_documentation.md](file:///home/kbdebain/Desktop/HR/docs/academic_documentation.md), [UI/UX.md](file:///home/kbdebain/Desktop/HR/UI/UX.md) | Static inspection | None |
 | Demonstration readiness | Implemented | Docker Compose builds & tests passing (`api`, `db`, `frontend`) | Runtime (`compose` + `pytest` + `swipl`) | Start Compose & seed DB (`seed_demo.py`) for live demo |
 
@@ -206,26 +217,25 @@ All **12 demonstration steps** are implemented and backed by passing runtime bac
 - **Medium:**
   - Add an optional Playwright E2E test suite if automated browser DOM regression coverage is desired.
 - **Low:**
-  - Batch candidate evaluation into a single `swipl` call inside `ranking` ([workflow.py#L352](file:///home/kbdebain/Desktop/HR/backend/app/workflow.py#L352)) if applicant pools grow large.
-  - Enforce a non-default `JWT_SECRET` on startup in production deployments.
+  - Batch candidate evaluation into a single `swipl` call inside HTTP `ranking` ([workflow.py#L440](file:///home/kbdebain/Desktop/HR/backend/app/workflow.py#L440)) using `rank_candidates/3` if applicant pools grow large.
 
 ---
 
 ## 12. Direct Answers (Section 14)
 
 1. **Does the current implementation satisfy Project 6?**  
-   **Yes.** All 12 functional requirements, expected outputs, human-in-the-loop safeguards, and reporting features are implemented and verified.
+   **Yes.** All 12 functional requirements, public guest applications + CV uploads, expected outputs, human-in-the-loop safeguards, and reporting features are implemented and verified.
 2. **Does it satisfy the instructor's Knowledge-Based Agents concepts?**  
-   **Yes**, noting that facts are passed as SWI-Prolog JSON dicts rather than dynamic `fact/2` clauses and `services.py` pre-merges experience date intervals.
+   **Yes.** Applicant and vacancy payloads are asserted as dynamic Prolog facts and queried via Prolog rules (`setup_call_cleanup/3` + `clear_kb/0`), while `services.py` only preprocesses overlapping experience intervals.
 3. **Is Prolog genuinely the primary reasoning engine?**  
-   **Yes.** All criterion scoring, weight normalization, mandatory status checks, rule traces, and explanations execute in [prolog/engine.pl](file:///home/kbdebain/Desktop/HR/prolog/engine.pl).
+   **Yes.** All criterion scoring, degree mapping, weight normalization, mandatory status checks, ranking, rule traces, and explanations execute in [prolog/engine.pl](file:///home/kbdebain/Desktop/HR/prolog/engine.pl).
 4. **Is the system a real knowledge-based expert system?**  
    **Yes.** Declarative domain criteria in PostgreSQL are separated from the Prolog inference rules and provide explainable decision support.
 5. **What are the five most important improvements?**  
-   Already completed: (1) `education_field: ""` vs `null` normalization; (2) enhanced Prolog `explanation/5` and `rule_trace`; (3) modular frontend evaluation & trace UI (`CandidateEvaluationView`, `RequirementMatrix`, `EvaluationExplanation`) with fixed `/api/applicants/{id}/evaluate/{vacancy_id}` endpoint and consistent anonymization; (4) parameterized tests for all 7 `docs/synthetic_benchmark.json` cases + certification/re-evaluation/report/subprocess-error tests; (5) verified `pytest` (22/22), PlUnit (14/14), and `tsc`/`next build`. Remaining optional improvement: Playwright UI E2E tests.
+   Completed: (1) dynamic asserted Prolog facts + `qualification_level/2` + `rank_candidates/3` + `setup_call_cleanup/3` isolation; (2) public guest application + private PDF/DOCX CV upload flow (`POST /api/public/applications` + `GuestApplicationModal.tsx`); (3) production `JWT_SECRET` guard in `security.py`; (4) HR UI project verification in `CandidateDrawer.tsx` & `CandidateEvaluationView.tsx`; (5) verified `26/26` `pytest`, `18/18` PlUnit, and `hr-frontend` production build. Remaining optional improvement: Playwright UI E2E tests.
 6. **What must be fixed before submission?**  
-   Nothing blocking — all builds and tests pass; run `docker compose up --build -d` (and `seed_demo.py` if needed) before live demo at `http://localhost:3002`.
+   Nothing blocking — all builds and tests pass; run `docker compose up -d` (and `seed_demo.py` if needed) before live demo at `http://localhost:3002`.
 7. **What features should we avoid adding?**  
    Avoid LangGraph, LLMs, machine learning models, or automated hiring without human HR approval.
 8. **Is the project ready for presentation and demonstration?**  
-   **Yes.** All `22/22` pytest tests and `14/14` PlUnit tests pass, and Next.js builds cleanly with zero TypeScript errors.
+   **Yes.** All `26/26` pytest tests and `18/18` PlUnit tests pass, and Next.js builds cleanly with zero TypeScript errors.

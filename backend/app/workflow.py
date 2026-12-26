@@ -8,23 +8,25 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
+from pydantic import ValidationError
 from reportlab.lib.pagesizes import letter
 from reportlab.pdfgen import canvas
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import (Applicant, ApplicantEducation, ApplicantExperience, ApplicantProject, Application, AuditLog,
-                        Evaluation, InterviewRecord, RecruiterNote, RecruitmentDecision, SupportingDocument,
-                        User, Vacancy)
+from app.models import (Applicant, ApplicantCertification, ApplicantEducation, ApplicantExperience, ApplicantProject,
+                        ApplicantSkill, Application, AuditLog, Certification, Evaluation, InterviewRecord,
+                        RecruiterNote, RecruitmentDecision, Skill, SupportingDocument, User, Vacancy)
 from app.schemas import (ApplicationCreate, ApplicationStatusUpdate, DecisionInput, EducationInput,
-                         ExperienceInput, LoginInput, ProfileUpdate, RegisterInput, StaffCreate, EvidenceSetInput,
-                         VacancyUpdate, PasswordChange, ProfileEvidenceInput, ProjectInput)
+                         ExperienceInput, GuestApplicationInput, LoginInput, ProfileUpdate, RegisterInput,
+                         StaffCreate, EvidenceSetInput, VacancyUpdate, PasswordChange, ProfileEvidenceInput,
+                         ProjectInput)
 from app.schemas import RecruiterNoteInput
 from app.security import audit, create_token, current_user, hash_password, roles, verify_password
-from app.services import applicant_payload, evaluate_with_prolog
+from app.services import _get_or_create, applicant_payload, evaluate_with_prolog
 
 router = APIRouter()
 HR = Depends(roles("administrator", "recruiter"))
@@ -238,6 +240,98 @@ def delete_account(user: User = Depends(roles("applicant")), db: Session = Depen
     db.delete(user)
     db.delete(applicant)
     db.commit()
+
+
+@router.post("/api/public/applications", status_code=201)
+async def submit_guest_application(
+    payload: str = Form(...),
+    cv: UploadFile = File(...),
+    db: Session = Depends(get_db),
+):
+    try:
+        data = GuestApplicationInput.model_validate_json(payload)
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail=exc.errors()) from exc
+
+    vacancy = db.get(Vacancy, data.vacancy_id)
+    if vacancy is None or vacancy.status != "active":
+        raise HTTPException(status_code=404, detail="Active vacancy not found")
+    if vacancy.application_deadline and vacancy.application_deadline < datetime.now(timezone.utc):
+        raise HTTPException(status_code=409, detail="The application deadline has passed")
+
+    normalized_email = str(data.email).lower()
+    applicant = db.scalar(select(Applicant).where(Applicant.email == normalized_email))
+    if applicant is not None:
+        if applicant.user_id is not None:
+            raise HTTPException(status_code=409, detail="An account with this email already exists. Please sign in to apply.")
+        if db.scalar(select(Application.id).where(Application.applicant_id == applicant.id, Application.vacancy_id == vacancy.id)):
+            raise HTTPException(status_code=409, detail="You have already applied for this vacancy")
+        applicant.full_name = data.full_name
+        applicant.phone = data.phone
+        applicant.location = data.location
+        applicant.summary = data.summary
+        applicant.education_level = data.education_level
+        applicant.field_of_study = data.field_of_study
+        applicant.experience_years = data.experience_years
+        applicant.profile_verified = False
+        applicant.archived = False
+    else:
+        applicant = Applicant(
+            full_name=data.full_name,
+            email=normalized_email,
+            phone=data.phone,
+            location=data.location,
+            summary=data.summary,
+            education_level=data.education_level,
+            field_of_study=data.field_of_study,
+            experience_years=data.experience_years,
+            profile_verified=False,
+            user_id=None,
+        )
+        db.add(applicant)
+        db.flush()
+
+    existing_skills = {link.skill.name.casefold() for link in applicant.skill_links}
+    for raw_skill in data.skills:
+        clean = raw_skill.strip()
+        if clean and clean.casefold() not in existing_skills:
+            existing_skills.add(clean.casefold())
+            applicant.skill_links.append(ApplicantSkill(skill=_get_or_create(db, Skill, clean), verified=False))
+
+    existing_certs = {link.certification.name.casefold() for link in applicant.certification_links}
+    for raw_cert in data.certifications:
+        clean = raw_cert.strip()
+        if clean and clean.casefold() not in existing_certs:
+            existing_certs.add(clean.casefold())
+            applicant.certification_links.append(ApplicantCertification(certification=_get_or_create(db, Certification, clean), verified=False))
+
+    for edu in data.educations:
+        db.add(ApplicantEducation(applicant_id=applicant.id, **edu.model_dump(), verified=False))
+    for exp in data.experiences:
+        db.add(ApplicantExperience(applicant_id=applicant.id, **exp.model_dump(), verified=False))
+    for proj in data.projects:
+        db.add(ApplicantProject(applicant_id=applicant.id, **proj.model_dump(), verified=False))
+
+    application = Application(applicant_id=applicant.id, vacancy_id=vacancy.id, cover_note=data.cover_note, status="submitted")
+    db.add(application)
+    db.flush()
+
+    document = await _store_uploaded_document(applicant.id, cv, db, {".pdf", ".docx"})
+    audit(db, None, "public_application.submitted", "application", application.id, {
+        "applicant_id": applicant.id, "vacancy_id": vacancy.id, "document_id": document.id, "guest": True,
+    })
+    db.commit()
+    db.refresh(application)
+    return {
+        "reference_code": f"PW-{vacancy.id}-{application.id:05d}",
+        "application_id": application.id,
+        "applicant_id": applicant.id,
+        "vacancy_id": vacancy.id,
+        "vacancy_title": vacancy.title,
+        "status": application.status,
+        "submitted_at": application.submitted_at.isoformat(),
+        "document": {"id": document.id, "filename": document.original_name, "size_bytes": document.size_bytes},
+    }
 
 
 @router.post("/api/applications", status_code=201)
@@ -490,19 +584,11 @@ def _report_response(rows: list[dict], name: str, format: str):
     return StreamingResponse(output, media_type="application/pdf", headers={"Content-Disposition": f"attachment; filename={name}.pdf"})
 
 
-@router.post("/api/applicants/{applicant_id}/documents", status_code=201)
-async def upload_document(applicant_id: int, file: UploadFile = File(...), user: User = Depends(current_user), db: Session = Depends(get_db)):
-    own = db.scalar(select(Applicant).where(Applicant.user_id == user.id))
-    if user.role == "applicant" and (own is None or own.id != applicant_id):
-        raise HTTPException(status_code=403, detail="You can only upload to your own profile")
-    if user.role not in {"applicant", "administrator", "recruiter"}:
-        raise HTTPException(status_code=403, detail="Role cannot upload documents")
-    person = db.get(Applicant, applicant_id)
-    if person is None:
-        raise HTTPException(status_code=404, detail="Applicant not found")
+async def _store_uploaded_document(applicant_id: int, file: UploadFile, db: Session, allowed_suffixes: set[str]) -> SupportingDocument:
     suffix = Path(file.filename or "").suffix.lower()
-    if suffix not in {".pdf", ".docx", ".txt"}:
-        raise HTTPException(status_code=415, detail="Only PDF, DOCX, or TXT files are accepted")
+    if suffix not in allowed_suffixes:
+        accepted = ", ".join(s.lstrip(".").upper() for s in sorted(allowed_suffixes))
+        raise HTTPException(status_code=415, detail=f"Only {accepted} files are accepted")
     data = await file.read(MAX_UPLOAD_BYTES + 1)
     if len(data) > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="File exceeds the 5 MB limit")
@@ -516,9 +602,30 @@ async def upload_document(applicant_id: int, file: UploadFile = File(...), user:
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     (UPLOAD_DIR / stored_name).write_bytes(data)
     safe_name = "".join(ch for ch in Path(file.filename or "document").name if ch.isprintable())[:255]
-    document = SupportingDocument(applicant_id=person.id, original_name=safe_name or "document", stored_name=stored_name, content_type=file.content_type or "application/octet-stream", size_bytes=len(data))
-    db.add(document); db.flush()
-    audit(db, user.id, "document.uploaded", "document", document.id, {"applicant_id": person.id, "size_bytes": len(data)})
+    document = SupportingDocument(
+        applicant_id=applicant_id,
+        original_name=safe_name or "document",
+        stored_name=stored_name,
+        content_type=file.content_type or "application/octet-stream",
+        size_bytes=len(data),
+    )
+    db.add(document)
+    db.flush()
+    return document
+
+
+@router.post("/api/applicants/{applicant_id}/documents", status_code=201)
+async def upload_document(applicant_id: int, file: UploadFile = File(...), user: User = Depends(current_user), db: Session = Depends(get_db)):
+    own = db.scalar(select(Applicant).where(Applicant.user_id == user.id))
+    if user.role == "applicant" and (own is None or own.id != applicant_id):
+        raise HTTPException(status_code=403, detail="You can only upload to your own profile")
+    if user.role not in {"applicant", "administrator", "recruiter"}:
+        raise HTTPException(status_code=403, detail="Role cannot upload documents")
+    person = db.get(Applicant, applicant_id)
+    if person is None:
+        raise HTTPException(status_code=404, detail="Applicant not found")
+    document = await _store_uploaded_document(person.id, file, db, {".pdf", ".docx", ".txt"})
+    audit(db, user.id, "document.uploaded", "document", document.id, {"applicant_id": person.id, "size_bytes": document.size_bytes})
     db.commit(); db.refresh(document)
     return {"id": document.id, "filename": document.original_name, "size_bytes": document.size_bytes, "uploaded_at": document.uploaded_at.isoformat()}
 

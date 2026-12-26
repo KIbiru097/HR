@@ -175,4 +175,21 @@ test(rank_candidates_orders_by_score_and_cleans_up, [nondet]) :-
     get_dict(rank, Second, 2),
     \+ kb_applicant(_, _, _, _, _).
 
+test(rank_candidates_equal_score_ties_break_ascending_id_and_queries_records, [nondet]) :-
+    base_applicant(A10), put_dict(_{
+        id:1,
+        experiences:[_{employer:"Acme", job_title:"Dev", relevant:true, verified:true}],
+        projects:[_{title:"Matcher", technologies:"Prolog", verified:true}]
+    }, A10, A1),
+    base_applicant(A20), put_dict(id, A20, 2, A2),
+    base_vacancy(V),
+    rank_candidates([A2, A1], V, Ranked),
+    Ranked = [First, Second],
+    get_dict(applicant_id, First, 1),
+    get_dict(applicant_id, Second, 2),
+    get_dict(evaluation, First, Eval1),
+    get_dict(explanation, Eval1, Exp1),
+    sub_string(Exp1, _, _, _, "1/1 relevant experience"),
+    sub_string(Exp1, _, _, _, "1/1 verified projects").
+
 :- end_tests(recruitment).

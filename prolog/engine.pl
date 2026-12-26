@@ -39,15 +39,16 @@ rank_candidates(Applicants, V, Ranked) :-
         ( assert_vacancy_facts(V, VacId),
           maplist(assert_applicant_with_id, Applicants, AppIds)
         ),
-        ( findall(Score-AppId-Entry,
+        ( findall(NegScore-AppId-Entry,
               ( member(AppId, AppIds),
                 evaluate_kb(AppId, VacId, Eval),
                 get_dict(overall_score, Eval, Score),
+                NegScore is -float(Score),
                 Entry = _{applicant_id:AppId, evaluation:Eval}
               ),
               Pairs),
-          sort(1, @>=, Pairs, SortedByScoreDesc),
-          assign_ranks(SortedByScoreDesc, 1, Ranked)
+          sort(1, @=<, Pairs, Sorted),
+          assign_ranks(Sorted, 1, Ranked)
         ),
         clear_kb
     ).
@@ -56,11 +57,10 @@ assert_applicant_with_id(A, AppId) :-
     assert_applicant_facts(A, AppId).
 
 assign_ranks([], _, []).
-assign_ranks([_-AppId-Entry|Rest], Rank, [RankedEntry|More]) :-
+assign_ranks([_-Entry|Rest], Rank, [RankedEntry|More]) :-
     put_dict(rank, Entry, Rank, RankedEntry),
     NextRank is Rank + 1,
-    assign_ranks(Rest, NextRank, More),
-    ( AppId == AppId -> true ).
+    assign_ranks(Rest, NextRank, More).
 
 clear_kb :-
     retractall(kb_applicant(_, _, _, _, _)),
@@ -171,7 +171,7 @@ evaluate_kb(AppId, VacId, Result) :-
     normalized_score(Criteria, ConfiguredWeights, Score, ScoreBreakdown, RuleTrace),
     requirement_details(AppId, VacId, Details),
     mandatory_status(Details, MandatoryStatus),
-    explanation(Score, MandatoryStatus, Details, RuleTrace, Explanation),
+    explanation(AppId, Score, MandatoryStatus, Details, RuleTrace, Explanation),
     Result = _{
         overall_score:Score,
         criterion_scores:ScoreBreakdown,
@@ -352,7 +352,7 @@ education_rank(phd, 4).
 education_rank("unknown", 0).
 education_rank(unknown, 0).
 
-status_points(matched, 100).
+status_points(matched, 100) :- !.
 status_points(_, 0).
 
 normalized_score(Criteria, Weights, Overall, Breakdown, RuleTrace) :-
@@ -447,7 +447,7 @@ mandatory_status(Details, Status) :-
     ; Status = matched
     ).
 
-explanation(Score, Status, Details, RuleTrace, Explanation) :-
+explanation(AppId, Score, Status, Details, RuleTrace, Explanation) :-
     findall(L, (member(D, Details), get_dict(status, D, matched), detail_label(D, L)), Matched),
     findall(L, (member(D, Details), get_dict(status, D, missing), detail_label(D, L)), Missing),
     findall(L, (member(D, Details), get_dict(status, D, unverified), detail_label(D, L)), Unverified),
@@ -456,9 +456,28 @@ explanation(Score, Status, Details, RuleTrace, Explanation) :-
     join_or_none(Unverified, UnverifiedStr),
     maplist(trace_summary, RuleTrace, TraceParts),
     atomics_to_string(TraceParts, "; ", TraceStr),
+    supporting_records_summary(AppId, SupportingStr),
     format(string(Explanation),
-        'Matching score ~2f/100. Mandatory status: ~w. Matched: [~s]. Missing: [~s]. Unverified: [~s]. Criteria: ~s. Human review required.',
-        [Score, Status, MatchedStr, MissingStr, UnverifiedStr, TraceStr]).
+        'Matching score ~2f/100. Mandatory status: ~w. Matched: [~s]. Missing: [~s]. Unverified: [~s]. Criteria: ~s.~s Human review required.',
+        [Score, Status, MatchedStr, MissingStr, UnverifiedStr, TraceStr, SupportingStr]).
+
+supporting_records_summary(AppId, Summary) :-
+    findall(Rel-Ver, kb_experience(AppId, _, _, Rel, Ver), Exps),
+    findall(PVer, kb_project(AppId, _, _, PVer), Projs),
+    ( Exps == [], Projs == [] ->
+        Summary = ""
+    ; include(is_relevant_exp, Exps, RelExps),
+      include(is_verified_exp, RelExps, VerExps),
+      length(RelExps, RelExpCount),
+      length(VerExps, VerExpCount),
+      include(==(true), Projs, VerProjs),
+      length(Projs, ProjCount),
+      length(VerProjs, VerProjCount),
+      format(string(Summary), ' Supporting records: ~w/~w relevant experience, ~w/~w verified projects.', [VerExpCount, RelExpCount, VerProjCount, ProjCount])
+    ).
+
+is_relevant_exp(true-_).
+is_verified_exp(_-true).
 
 detail_label(D, Label) :-
     get_dict(category, D, Cat),

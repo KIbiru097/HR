@@ -284,6 +284,45 @@ export function CandidateDrawer({
           </section>
 
           <section className="space-y-2 border-t border-border pt-4">
+            <h3 className="text-sm font-semibold">Projects</h3>
+            {candidate.projects.length ? (
+              <div className="divide-y divide-border rounded-xl border border-border">
+                {candidate.projects.map((item) => (
+                  <div key={item.id} className="flex items-center justify-between gap-3 px-4 py-3">
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium">
+                        {item.title}
+                        {item.technologies ? ` · ${item.technologies}` : ""}
+                      </div>
+                      {item.description && <div className="text-xs text-muted-foreground">{item.description}</div>}
+                      {item.url && /^https?:\/\//i.test(item.url) && (
+                        <a
+                          href={item.url}
+                          target="_blank"
+                          rel="noreferrer noopener"
+                          className="text-xs text-primary hover:underline break-all"
+                        >
+                          {item.url}
+                        </a>
+                      )}
+                    </div>
+                    <Button
+                      size="sm"
+                      variant={item.verified ? "secondary" : "default"}
+                      disabled={busyKey === `rec-projects-${item.id}`}
+                      onClick={() => verifyRecord("projects", item.id, !item.verified)}
+                    >
+                      {item.verified ? "Verified ✓" : "Verify"}
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-sm text-muted-foreground">No projects listed.</p>
+            )}
+          </section>
+
+          <section className="space-y-2 border-t border-border pt-4">
             <h3 className="text-sm font-semibold">Supporting Documents</h3>
             {documents.length ? (
               <div className="divide-y divide-border rounded-xl border border-border">

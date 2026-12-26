@@ -564,6 +564,36 @@ export function CandidateEvaluationView({
                   </div>
 
                   <div className="space-y-1.5">
+                    <div className="text-xs font-semibold text-muted-foreground uppercase">
+                      Projects ({profile.projects.length})
+                    </div>
+                    {profile.projects.length ? (
+                      <div className="divide-y divide-border rounded-lg border border-border">
+                        {profile.projects.map((proj) => (
+                          <div key={proj.id} className="flex items-center justify-between gap-2 px-3 py-2 text-xs">
+                            <div className="min-w-0">
+                              <div className="font-semibold text-foreground">{proj.title}</div>
+                              <div className="text-muted-foreground truncate">
+                                {proj.technologies ?? "No technologies listed"}
+                              </div>
+                            </div>
+                            <Button
+                              size="sm"
+                              variant={proj.verified ? "secondary" : "outline"}
+                              disabled={verifyBusy === `projects-${proj.id}`}
+                              onClick={() => verifyRecord("projects", proj.id, !proj.verified)}
+                            >
+                              {proj.verified ? "Verified" : "Verify"}
+                            </Button>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-xs text-muted-foreground">No project records.</p>
+                    )}
+                  </div>
+
+                  <div className="space-y-1.5">
                     <div className="text-xs font-semibold text-muted-foreground uppercase">Documents</div>
                     {documents.length ? (
                       <div className="divide-y divide-border rounded-lg border border-border">

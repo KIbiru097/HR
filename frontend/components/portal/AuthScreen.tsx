@@ -4,6 +4,7 @@ import React, { FormEvent, useState } from "react";
 import { ArrowRight, Briefcase, CheckCircle2, Eye, EyeOff, ShieldCheck, UserCheck } from "lucide-react";
 import ShapeGrid from "@/components/reactbits/ShapeGrid";
 import { BlurFade } from "@/components/magicui/blur-fade";
+import { GuestApplicationModal } from "@/components/portal/GuestApplicationModal";
 import { ThemeToggle } from "@/components/shared/ThemeToggle";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -25,6 +26,7 @@ export function AuthScreen({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [guestVacancyId, setGuestVacancyId] = useState<number | null>(null);
 
   async function authenticate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -125,20 +127,31 @@ export function AuthScreen({
                 <span className="text-xs font-semibold tracking-wider text-slate-300 uppercase">
                   Open Positions ({publicVacancies.length})
                 </span>
-                <span className="text-xs text-blue-300">Sign in or register to apply</span>
+                <button
+                  type="button"
+                  onClick={() => setGuestVacancyId(publicVacancies[0].id)}
+                  className="text-xs font-medium text-blue-300 hover:text-blue-200 underline-offset-2 hover:underline cursor-pointer"
+                >
+                  Apply as Guest
+                </button>
               </div>
               <div className="grid gap-2 sm:grid-cols-2">
                 {publicVacancies.slice(0, 4).map((v) => (
-                  <div key={v.id} className="flex items-center gap-2.5 rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2">
+                  <button
+                    key={v.id}
+                    type="button"
+                    onClick={() => setGuestVacancyId(v.id)}
+                    className="flex items-center gap-2.5 rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2 text-left transition-colors hover:border-blue-500/60 hover:bg-slate-900 cursor-pointer"
+                  >
                     <Briefcase className="size-3.5 shrink-0 text-blue-400" />
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <div className="truncate text-xs font-medium text-white">{v.title}</div>
                       <div className="text-[11px] text-slate-400">
                         {v.required_education ? `${v.required_education} · ` : ""}
-                        {v.minimum_experience} yrs exp
+                        {v.minimum_experience} yrs exp · Apply
                       </div>
                     </div>
-                  </div>
+                  </button>
                 ))}
               </div>
             </div>
@@ -267,8 +280,15 @@ export function AuthScreen({
                 </div>
                 <div className="space-y-1.5">
                   {publicVacancies.slice(0, 3).map((v) => (
-                    <div key={v.id} className="text-xs text-foreground">
-                      • {v.title} ({v.minimum_experience} yrs exp)
+                    <div key={v.id} className="flex items-center justify-between gap-2 text-xs text-foreground">
+                      <span>• {v.title} ({v.minimum_experience} yrs exp)</span>
+                      <button
+                        type="button"
+                        onClick={() => setGuestVacancyId(v.id)}
+                        className="font-medium text-primary hover:underline cursor-pointer"
+                      >
+                        Apply as Guest
+                      </button>
                     </div>
                   ))}
                 </div>
@@ -286,6 +306,13 @@ export function AuthScreen({
           Demo staff accounts are listed in the project README.
         </div>
       </section>
+      {guestVacancyId !== null && publicVacancies.length > 0 && (
+        <GuestApplicationModal
+          vacancies={publicVacancies}
+          initialVacancyId={guestVacancyId}
+          onClose={() => setGuestVacancyId(null)}
+        />
+      )}
     </main>
   );
 }
