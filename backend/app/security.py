@@ -15,7 +15,20 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models import User
 
-JWT_SECRET = os.environ.get("JWT_SECRET", "development-only-change-this-secret-before-deployment").encode()
+DEFAULT_DEV_JWT_SECRET = "development-only-change-this-secret-before-deployment"
+
+
+def resolve_jwt_secret() -> bytes:
+    env = (os.environ.get("ENVIRONMENT") or os.environ.get("APP_ENV") or "development").strip().lower()
+    secret = os.environ.get("JWT_SECRET", "").strip()
+    if env in {"production", "prod"}:
+        if not secret or secret == DEFAULT_DEV_JWT_SECRET or "change-this" in secret or len(secret) < 32:
+            raise RuntimeError("A secure JWT_SECRET (>= 32 chars, non-default) is required in production")
+        return secret.encode()
+    return (secret or DEFAULT_DEV_JWT_SECRET).encode()
+
+
+JWT_SECRET = resolve_jwt_secret()
 TOKEN_SECONDS = int(os.environ.get("TOKEN_SECONDS", "3600"))
 bearer = HTTPBearer(auto_error=False)
 

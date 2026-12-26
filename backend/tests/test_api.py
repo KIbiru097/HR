@@ -496,3 +496,47 @@ def test_prolog_subprocess_failure_returns_502_or_503(client, monkeypatch):
         lambda *args, **kwargs: subprocess.CompletedProcess(args=[], returncode=0, stdout="{invalid-json", stderr=""),
     )
     assert client.post(f"/api/applicants/{applicant['id']}/evaluate/{vacancy['id']}").status_code == 502
+
+
+def test_applicant_payload_passes_raw_qualifications_experiences_and_projects():
+    from app.models import Applicant, ApplicantEducation, ApplicantExperience, ApplicantProject
+    from app.services import applicant_payload
+
+    person = Applicant(
+        id=42, full_name="Payload Check", email="payload@example.com",
+        education_level="unknown", field_of_study="Computer Science", experience_years=2.0, profile_verified=True,
+    )
+    person.educations = [
+        ApplicantEducation(institution="Uni", qualification="B.Sc. Computer Science", field_of_study="Computer Science", verified=True)
+    ]
+    person.experiences = [
+        ApplicantExperience(employer="Acme", job_title="Backend Dev", relevant=True, verified=True)
+    ]
+    person.projects = [
+        ApplicantProject(title="Prolog Matcher", technologies="SWI-Prolog, FastAPI", verified=True)
+    ]
+    payload = applicant_payload(person)
+    assert payload["qualifications"] == [{"qualification": "B.Sc. Computer Science", "field": "Computer Science", "verified": True}]
+    assert payload["experiences"] == [{"employer": "Acme", "job_title": "Backend Dev", "relevant": True, "verified": True}]
+    assert payload["projects"] == [{"title": "Prolog Matcher", "technologies": "SWI-Prolog, FastAPI", "verified": True}]
+
+
+def test_resolve_jwt_secret_requires_secure_secret_in_production(monkeypatch):
+    from app.security import DEFAULT_DEV_JWT_SECRET, resolve_jwt_secret
+
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.delenv("JWT_SECRET", raising=False)
+    with pytest.raises(RuntimeError):
+        resolve_jwt_secret()
+
+    monkeypatch.setenv("JWT_SECRET", DEFAULT_DEV_JWT_SECRET)
+    with pytest.raises(RuntimeError):
+        resolve_jwt_secret()
+
+    monkeypatch.setenv("JWT_SECRET", "too-short-secret")
+    with pytest.raises(RuntimeError):
+        resolve_jwt_secret()
+
+    valid = "a-secure-random-production-secret-32-chars-min"
+    monkeypatch.setenv("JWT_SECRET", valid)
+    assert resolve_jwt_secret() == valid.encode()

@@ -120,4 +120,59 @@ test(zero_weight_missing_skill_does_not_report_matched, [nondet]) :-
     member(SkillTrace, Trace), get_dict(criterion, SkillTrace, skills),
     get_dict(status, SkillTrace, missing).
 
+test(degree_name_mapping_in_prolog, [nondet]) :-
+    qualification_level("B.Sc. Software Engineering", "bachelor"),
+    qualification_level("Master of Science in AI", "master"),
+    qualification_level("Ph.D. Computer Science", "phd"),
+    qualification_level("Associate Diploma", "diploma"),
+    qualification_level("High School Certificate", "diploma"),
+    qualification_level("Unrecognized Title", "unknown"),
+    base_applicant(A0),
+    put_dict(qualifications, A0, [_{qualification:"M.Sc. Computer Science", field:"Computer Science", verified:true}], A),
+    base_vacancy(V),
+    evaluate(A, V, R),
+    get_dict(requirement_details, R, Details),
+    member(D, Details), get_dict(category, D, education), get_dict(status, D, matched).
+
+test(asserted_facts_cleaned_up_after_evaluation_and_error, [nondet]) :-
+    base_applicant(A0),
+    put_dict(_{
+        experiences:[_{employer:"Acme", job_title:"Engineer", relevant:true, verified:true}],
+        projects:[_{title:"Portal", technologies:"Python", verified:true}],
+        certifications:[_{name:"AWS", verified:true}]
+    }, A0, A),
+    base_vacancy(V),
+    evaluate(A, V, _),
+    \+ kb_applicant(_, _, _, _, _),
+    \+ kb_education(_, _, _, _),
+    \+ kb_experience(_, _, _, _, _),
+    \+ kb_skill(_, _, _),
+    \+ kb_certification(_, _, _),
+    \+ kb_project(_, _, _, _),
+    \+ kb_vacancy(_, _, _, _),
+    \+ kb_requirement(_, _, _, _, _, _),
+    catch(
+        setup_call_cleanup(
+            assert_eval_facts(A, V, _, _),
+            throw(simulated_error),
+            clear_kb
+        ),
+        simulated_error,
+        true
+    ),
+    \+ kb_applicant(_, _, _, _, _),
+    \+ kb_project(_, _, _, _).
+
+test(rank_candidates_orders_by_score_and_cleans_up, [nondet]) :-
+    base_applicant(A1),
+    base_applicant(A20), put_dict(_{id:2, skills:[]}, A20, A2),
+    base_vacancy(V),
+    rank_candidates([A2, A1], V, Ranked),
+    Ranked = [First, Second],
+    get_dict(applicant_id, First, 1),
+    get_dict(rank, First, 1),
+    get_dict(applicant_id, Second, 2),
+    get_dict(rank, Second, 2),
+    \+ kb_applicant(_, _, _, _, _).
+
 :- end_tests(recruitment).

@@ -50,8 +50,16 @@ def create_applicant(db: Session, data):
 
 def applicant_payload(applicant: Applicant) -> dict:
     qualifications = [
-        {"level": qualification_level(item.qualification), "field": _clean_optional_text(item.field_of_study), "verified": item.verified}
+        {"qualification": item.qualification, "field": _clean_optional_text(item.field_of_study), "verified": item.verified}
         for item in applicant.educations
+    ]
+    experiences = [
+        {"employer": item.employer, "job_title": item.job_title, "relevant": item.relevant, "verified": item.verified}
+        for item in applicant.experiences
+    ]
+    projects = [
+        {"title": item.title, "technologies": _clean_optional_text(item.technologies), "verified": item.verified}
+        for item in applicant.projects
     ]
     return {
         "id": applicant.id,
@@ -63,20 +71,9 @@ def applicant_payload(applicant: Applicant) -> dict:
         "skills": [{"name": link.skill.name, "verified": link.verified} for link in applicant.skill_links],
         "certifications": [{"name": link.certification.name, "verified": link.verified} for link in applicant.certification_links],
         "qualifications": qualifications,
+        "experiences": experiences,
+        "projects": projects,
     }
-
-
-def qualification_level(value: str) -> str:
-    normalized = value.casefold()
-    if any(term in normalized for term in ("ph.d", "phd", "doctorate")):
-        return "phd"
-    if any(term in normalized for term in ("master", "msc", "mba", "m.sc")):
-        return "master"
-    if any(term in normalized for term in ("bachelor", "bsc", "b.sc", "undergraduate")):
-        return "bachelor"
-    if any(term in normalized for term in ("diploma", "associate", "certificate")):
-        return "diploma"
-    return "unknown"
 
 
 def relevant_experience_years(applicant: Applicant, verified_only: bool = False) -> float:

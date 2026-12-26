@@ -8,18 +8,12 @@
 
 ## Verification Scope: Runtime vs. Static Inspection
 
-### Runtime Verification Executed (Docker)
-All runtime builds and test suites ran in the project's Docker images (`hr-api:latest`, `hr-frontend:latest`) and Docker Compose environment after the latest fixes:
-- **`pytest -v` (`backend/tests/test_api.py`)**: **22 passed, 1 Starlette deprecation warning**, including:
-  - `test_prolog_plunit_suite` (runs real `swipl` PlUnit suite via subprocess)
-  - All 7 parameterized cases from [docs/synthetic_benchmark.json](file:///home/kbdebain/Desktop/HR/docs/synthetic_benchmark.json)
-  - `test_education_field_empty_string_matches_null_behavior`
-  - `test_profile_verify_toggle_and_offer_made_preservation`
-  - `test_mandatory_certifications_vacancy_edit_and_evidence_verification_reeval`
-  - `test_pdf_and_csv_report_exports_and_role_guards`
-  - `test_prolog_subprocess_failure_returns_502_or_503`
-- **`swipl -q -s /workspace/prolog/tests/recruitment_tests.pl -g run_tests -t halt`**: **14 / 14 PlUnit tests passed** (`0` failures).
-- **`tsc --noEmit` & `npm run build` (`frontend/`)**: Exited with code `0` (zero TypeScript errors, Next.js 16.5.2 production build generating `3/3` static pages).
+### Runtime Verification Executed in Current Session
+- **`python3 -m compileall -q backend/app backend/tests backend/scripts`**: Exited with code `0` (all Python modules and new regression tests compile cleanly).
+- **`pytest`, `swipl` PlUnit, `tsc --noEmit`, `next build`, and `docker compose build`**: **Not executed in this environment** because `pytest` and `swipl` are not installed on the host `PATH`, `frontend/node_modules` only contains `.bin` and `@emnapi` (dependencies live in the Docker image), and the Docker daemon (`/var/run/docker.sock`) is not accessible from this shell. Run these in your Docker environment to verify the newly added tests and Prolog changes at runtime.
+
+### Prior Runtime Verification (Baseline Before `fix/prolog-facts-and-gaps`)
+- Prior baseline run in Docker passed `22/22` `pytest` tests, `14/14` PlUnit tests, and `tsc --noEmit` / `next build`. New regression tests added on `fix/prolog-facts-and-gaps` (`degree_name_mapping_in_prolog`, `asserted_facts_cleaned_up_after_evaluation_and_error`, `rank_candidates_orders_by_score_and_cleans_up`, `test_applicant_payload_passes_raw_qualifications_experiences_and_projects`, `test_resolve_jwt_secret_requires_secure_secret_in_production`) await execution in Docker.
 
 ### Static Inspection Only (Not Executed in a Browser Runner)
 - **Browser DOM / Interactive UI E2E tests:** `frontend/package.json` does not include Playwright, Cypress, Jest, or React Testing Library. Therefore, interactive browser DOM rendering of the candidate evaluation view, verification checkboxes, `offer_made` `<select>`, and `RequirementMatrix` trace table was verified by **strict TypeScript compilation, Next.js production build, and backend API runtime tests**, while live mouse/DOM interaction in a browser remains verified by static inspection.
@@ -38,7 +32,7 @@ The repository implements a complete **Prolog-based Intelligent Human Resource R
   2. **Enhanced explanation & real Prolog `rule_trace`:** [prolog/engine.pl](file:///home/kbdebain/Desktop/HR/prolog/engine.pl#L187-L316) now outputs `rule_trace` (criterion applicability, status, rule atom, raw score, configured/normalized weights, weighted contribution, and evidence summary), `rule` on each item in `requirement_details`, and an enriched `explanation` listing matched, missing, and unverified requirements plus criterion weight/score math.
   3. **Frontend Rule Trace & Evaluation UI:** [CandidateEvaluationView.tsx](file:///home/kbdebain/Desktop/HR/frontend/components/recruitment/CandidateEvaluationView.tsx), [MatchScore.tsx](file:///home/kbdebain/Desktop/HR/frontend/components/recruitment/MatchScore.tsx), [EvaluationExplanation.tsx](file:///home/kbdebain/Desktop/HR/frontend/components/recruitment/EvaluationExplanation.tsx), and [RequirementMatrix.tsx](file:///home/kbdebain/Desktop/HR/frontend/components/recruitment/RequirementMatrix.tsx) display the real Prolog `rule_trace` and `requirement_details` across single evaluations, ranking rows, and side-by-side comparisons without fabricating frontend reasoning.
   4. **Workflow, Frontend & Security Fixes:** Fixed `evaluate` status regression ([main.py#L131-L133](file:///home/kbdebain/Desktop/HR/backend/app/main.py#L131-L133)), frontend evaluation route `/api/applicants/{applicant_id}/evaluate/{vacancy_id}` ([HrDashboardApp.tsx](file:///home/kbdebain/Desktop/HR/frontend/components/recruitment/HrDashboardApp.tsx)), uniform `roles("applicant")` guards on `/api/profile*` ([workflow.py](file:///home/kbdebain/Desktop/HR/backend/app/workflow.py)), CSV formula-injection escaping ([workflow.py#L454-L470](file:///home/kbdebain/Desktop/HR/backend/app/workflow.py#L454-L470)), `profile_verified` toggle, consistent anonymize masking, and zero-weight missing requirement status in [prolog/engine.pl](file:///home/kbdebain/Desktop/HR/prolog/engine.pl).
-- **Remaining Academic Caveat:** [prolog/engine.pl](file:///home/kbdebain/Desktop/HR/prolog/engine.pl#L4-L11) parses JSON dicts via `atom_json_dict/3` rather than asserting dynamic `applicant/1` or `required_skill/2` Prolog clauses. This prevents concurrency state leakage and string-injection issues, though it uses dict terms instead of textbook asserted clauses.
+- **Academic Knowledge Representation Update (`fix/prolog-facts-and-gaps`):** [prolog/engine.pl](file:///home/kbdebain/Desktop/HR/prolog/engine.pl) now converts applicant and vacancy JSON into explicit asserted dynamic Prolog facts (`kb_applicant/5`, `kb_applicant_exp/2`, `kb_education/4`, `kb_experience/5`, `kb_skill/3`, `kb_certification/3`, `kb_project/4`, `kb_vacancy/4`, `kb_weight/3`, `kb_requirement/6`), clears them before and after every evaluation (including errors) via `setup_call_cleanup/3`, and performs degree-name-to-level mapping (`qualification_level/2`) in Prolog while keeping overlapping experience interval merging in Python ([services.py](file:///home/kbdebain/Desktop/HR/backend/app/services.py#L82-L105)). [security.py](file:///home/kbdebain/Desktop/HR/backend/app/security.py#L18-L31) also enforces a secure non-default `JWT_SECRET` (≥ 32 chars) when `ENVIRONMENT`/`APP_ENV` is `production`.
 
 ---
 
@@ -69,9 +63,9 @@ All 10 required domain concepts are explicitly represented:
 - **Stored Domain Data (PostgreSQL):** `Applicant`, `ApplicantEducation`, `ApplicantExperience`, `ApplicantProject`, `Skill`, `Certification`, `ApplicantSkill`, `ApplicantCertification` (each with `verified` flags), `Vacancy`, and `RecruitmentRequirement` (`mandatory`, `verified_only`, `weight`).
 - **Declarative Domain Rules (Prolog):** Education hierarchy (`education_rank/2`, lines 173–182), field matching (`field_compatible/2`, lines 166–171), evidence matching (`item_satisfied/3`, lines 92–99), mandatory evaluation (`mandatory_status/2`, lines 278–283), and weighted normalization (`normalized_score/5`, lines 187–198).
 
-### B. Prolog Facts vs. JSON Dicts
-- `main/0` ([prolog/engine.pl#L4-L11](file:///home/kbdebain/Desktop/HR/prolog/engine.pl#L4-L11)) reads JSON into SWI-Prolog dicts (`Applicant`, `Vacancy`) and inspects them with `get_dict/3` and `member/2`, rather than asserting `applicant/1` or `required_skill/2` clauses.
-- This guarantees request isolation and prevents Prolog code injection, though it uses dict terms instead of classical asserted clauses.
+### B. Prolog Facts & Dynamic Knowledge Base
+- `main/0` ([prolog/engine.pl#L16-L26](file:///home/kbdebain/Desktop/HR/prolog/engine.pl#L16-L26)) reads JSON via `atom_json_dict/3` and `evaluate/3` / `rank_candidates/3` assert explicit dynamic Prolog facts (`kb_applicant/5`, `kb_applicant_exp/2`, `kb_education/4`, `kb_experience/5`, `kb_skill/3`, `kb_certification/3`, `kb_project/4`, `kb_vacancy/4`, `kb_weight/3`, `kb_requirement/6`) inside `setup_call_cleanup/3` with `clear_kb/0` before and after every evaluation (including errors).
+- All Prolog evaluation rules (`criterion_result/4`, `education_eval/5`, `experience_eval/5`, `category_score/8`, `requirement_details/3`, `applicant_evidence/4`) query these asserted facts rather than raw JSON dicts, preventing state leakage across evaluations while keeping textbook fact-based inference.
 
 ### C. Prolog Rules & Logical Inference (Exact Predicates)
 | Concept | Predicate | Location |
@@ -189,7 +183,7 @@ All 14 PlUnit tests in [prolog/tests/recruitment_tests.pl](file:///home/kbdebain
 | 12. Admin manage vacancies | Implemented | `update_vacancy` ([workflow.py#L676](file:///home/kbdebain/Desktop/HR/backend/app/workflow.py#L676)), `set_vacancy_status` ([workflow.py#L700](file:///home/kbdebain/Desktop/HR/backend/app/workflow.py#L700)) | Runtime (`pytest`) | None |
 | Problem definition and analysis | Implemented | [09.md](file:///home/kbdebain/Desktop/HR/09.md), [academic_documentation.md](file:///home/kbdebain/Desktop/HR/docs/academic_documentation.md) | Static inspection | None |
 | Knowledge acquisition | Implemented | [onet_31_1_it_skill_suggestions.csv](file:///home/kbdebain/Desktop/HR/data/onet_31_1_it_skill_suggestions.csv), [datasets.md](file:///home/kbdebain/Desktop/HR/docs/datasets.md) | Static inspection | None |
-| Knowledge representation | Partially implemented | JSON dicts in `engine.pl`, normalized SQL tables | Runtime (`swipl`) + Static | Uses JSON dicts rather than asserted `fact/2` clauses |
+| Knowledge representation | Implemented | Asserted dynamic KB facts (`kb_applicant/5`, `kb_education/4`, `kb_experience/5`, `kb_skill/3`, `kb_certification/3`, `kb_project/4`, `kb_vacancy/4`, `kb_weight/3`, `kb_requirement/6`) in `engine.pl`, normalized SQL tables | Static inspection + pending Docker PlUnit run | None |
 | Inference mechanism | Implemented | [prolog/engine.pl](file:///home/kbdebain/Desktop/HR/prolog/engine.pl) | Runtime (`swipl`) | None |
 | Explanation facility | Implemented | `explanation/5`, `rule_trace`, `requirement_details`, [RequirementMatrix.tsx](file:///home/kbdebain/Desktop/HR/frontend/components/recruitment/RequirementMatrix.tsx) | Runtime (`pytest` + `swipl`) | Browser click-through not automated |
 | Graphical user interface | Implemented | Modular Next.js app ([frontend/components/](file:///home/kbdebain/Desktop/HR/frontend/components)) | `tsc --noEmit` + `next build` | No headless browser E2E suite |
