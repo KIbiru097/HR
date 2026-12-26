@@ -1,0 +1,45 @@
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-hr_recruitment}
+      POSTGRES_USER: ${POSTGRES_USER:-hr_app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_this_local_password}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+  api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://hr_app:change_this_local_password@db:5432/hr_recruitment}
+      PROLOG_EXECUTABLE: ${PROLOG_EXECUTABLE:-swipl}
+      JWT_SECRET: ${JWT_SECRET:-development-only-change-this-secret-before-deployment}
+      UPLOAD_DIR: /workspace/storage/uploads
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - uploads_data:/workspace/storage/uploads
+    ports:
+      - "8000:8000"
+    command: ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+
+  frontend:
+    build: ./frontend
+    environment:
+      NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8000}
+    depends_on:
+      - api
+    ports:
+      - "3002:3000"
+
+volumes:
+  postgres_data:
+  uploads_data:

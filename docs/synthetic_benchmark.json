@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "purpose": "Deterministic rule behavior examples; fictional records only. These cases do not measure hiring accuracy or fairness.",
+  "cases": [
+    { "id": "matched_profile", "expected_mandatory_status": "matched", "coverage": "all required education, experience, and evidence are verified" },
+    { "id": "confirmed_missing_skill", "expected_mandatory_status": "unmet", "coverage": "verified profile omits a mandatory skill" },
+    { "id": "unverified_skill", "expected_mandatory_status": "review_required", "coverage": "incomplete profile evidence requires verification" },
+    { "id": "unrelated_higher_degree", "expected_mandatory_status": "unmet", "coverage": "higher degree does not satisfy a required specialized field" },
+    { "id": "preferred_evidence_only", "expected_mandatory_status": "matched", "coverage": "unverified preferred evidence does not fail mandatory status" },
+    { "id": "verified_only_evidence", "expected_mandatory_status": "review_required", "coverage": "present but unverified evidence cannot satisfy a verified-only criterion" },
+    { "id": "equal_score_tie", "expected_order": "ascending applicant ID", "coverage": "ranking tie handling is deterministic" }
+  ]
+}
